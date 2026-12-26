@@ -1,0 +1,125 @@
+/// LIFE. Conway's rule on a 96 x 54 torus, seeded by the word itself. 5,184 pillars, each one a light.
+namespace bloodshot.s2_life
+
+priv const W: u64 = 96
+priv const H: u64 = 54
+priv const GENS: u64 = 27
+priv const GLYPHS: [[u32; 7]; 4] = [
+    [16u32, 16u32, 16u32, 16u32, 16u32, 16u32, 31u32], [31u32, 4u32, 4u32, 4u32, 4u32, 4u32, 31u32]
+    [31u32, 16u32, 16u32, 30u32, 16u32, 16u32, 16u32], [31u32, 16u32, 16u32, 30u32, 16u32, 16u32, 31u32]
+]
+priv fn v(x: f32, y: f32, z: f32) -> bloodshot.V3 { bloodshot.v3(x, y, z) }
+priv fn mix3(a: bloodshot.V3, b: bloodshot.V3, t: f32) -> bloodshot.V3 { a.mul(1.0 - t).add(b.mul(t)) }
+
+@derive(Copy)
+priv struct Cell { alive: bool, age: u32, dead: u32, first: bool }
+@derive(Copy)
+priv struct Look { lift: f32, glow: bloodshot.V3 }
+
+priv fn Cell.look(c: Cell) -> Look {
+    // An emitter does not scatter here, so a cold tile must be exactly black to reflect its neighbours.
+    if !c.alive && c.dead > 7u32 { return Look { lift: 0.0, glow: v(0.0, 0.0, 0.0) } }
+    if !c.alive { return Look { lift: 0.0, glow: v(0.55, 0.02, 0.42).mul(0.85 * std.f32.pow(0.70, c.dead.to_f32())) } }
+    let k = ui.clamp01((c.age.to_f32() - 1.0) / 6.0)
+    let tint = if c.first { v(1.0, 0.30, 0.03).mul(1.5) } else { mix3(v(0.12, 1.0, 0.55).mul(1.15), v(0.02, 0.20, 1.0).mul(1.7), k) }
+    Look { lift: 1.0 + 0.14 * std.num.min(c.age, 9u32).to_f32(), glow: tint }
+}
+
+priv fn history() -> Vec<Look> {
+    let now = Vec.filled<Cell>(W * H, Cell { alive: false, age: 0u32, dead: 99u32, first: false })
+    for k in 0..4 {
+        for r in 0..21 {
+            for c in 0..15 {
+                if (GLYPHS[k][r / 3] >> (4 - c / 3).to_u32()) & 1u32 == 1u32 {
+                    now[(16 + r) * W + 12 + k * 19 + c] = Cell { alive: true, age: 9u32, dead: 99u32, first: true }
+                }
+            }
+        }
+    }
+    let out = Vec.with_capacity<Look>(W * H * (GENS + 1))
+    for c in now { out.push(c.look()) }
+    for _ in 0..GENS {
+        let next = Vec.with_capacity<Cell>(W * H)
+        for y in 0..H {
+            for x in 0..W {
+                let n: u64 = 0
+                for j in 0..3 {
+                    for i in 0..3 {
+                        if (i != 1 || j != 1) && now[(y + H + j - 1) % H * W + (x + W + i - 1) % W].alive { n += 1 }
+                    }
+                }
+                let c = now[y * W + x]
+                let lives = n == 3 || (c.alive && n == 2)
+                next.push(Cell {
+                    alive: lives, first: c.first && lives
+                    age: if !lives { 0u32 } else if c.alive { c.age + 1u32 } else { 1u32 }
+                    dead: if lives { 99u32 } else if c.alive { 1u32 } else { std.num.min(c.dead + 1u32, 99u32) }
+                })
+            }
+        }
+        now = move next
+        for c in now { out.push(c.look()) }
+    }
+    out
+}
+
+priv struct Life { looks: Vec<Look>, pillar: bloodshot.MeshId, panel: bloodshot.MeshId }
+
+impl bloodshot.Painter for Life {
+    fn draw(r: Life, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v0: ui.View<bloodshot.PreviewMsg>) {
+        v0.stack("grid", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut _v =>
+            let t = bloodshot.secs(sample.t_ns)
+            let raw = ui.clamp01((t - 0.35) / 2.65)
+            let u = raw * raw * raw * (raw * (6.0 * raw - 15.0) + 10.0)
+            let eye = v(-17.0 * u, 66.0 - 57.5 * u, 30.0 + u)
+            let aim = v(5.0 * u, 0.0, 1.5 - 4.5 * u)
+            stage.scene3d.begin(bloodshot.Camera3D { eye, target: aim, fov_y_deg: 36.0, focus_distance: 40.0 }, bloodshot.Trace3D {
+                spp: 64u32, bounces: 4u32, denoise_passes: 3u32, coverage_filter: 0.6, environment: v(0.010, 0.014, 0.028)
+            })
+            let g = std.f32.clamp((t * 30.0 - 15.0) / 3.0, 0.0, GENS.to_f32() - 0.001)
+            let i = g.to_u64()
+            let back = 1.0 - (g - i.to_f32())
+            let e = 1.0 - back * back * back
+            for y in 0..H {
+                for x in 0..W {
+                    let a = r.looks[(i * H + y) * W + x]
+                    let b = r.looks[((i + 1) * H + y) * W + x]
+                    let left = 1.0 - ui.clamp01((t - (x.to_f32() + 0.5) / W.to_f32() * 0.22) / 0.2)
+                    let q = 1.0 - left * left * left
+                    let at = v(x.to_f32() - 47.5, (a.lift + (b.lift - a.lift) * e) * q, y.to_f32() - 26.5)
+                    stage.scene3d.instance(r.pillar, bloodshot.Transform3D.at(at), bloodshot.Material3D {
+                        albedo: v(0.03, 0.03, 0.035), roughness: 0.32, clearcoat: 0.5, coat_roughness: 0.12
+                        emission: mix3(a.glow, b.glow, e).mul(q)
+                    })
+                }
+            }
+            stage.scene3d.area_light(r.panel, v(-30.0, 45.0, -50.0), v(0.0, 0.0, 0.0), v(0.0, 1.0, 0.0), 40.0, 40.0, v(4950.0, 6300.0, 9000.0))
+            stage.set_cinema_grade(bloodshot.gpu.CinemaGrade {
+                log_contrast: 1.04, bloom_threshold: 0.8, bloom_intensity: 0.20, bloom_radius_px: 30.0, vignette: 0.0
+            })
+        }
+    }
+}
+
+priv fn film() -> bloodshot.Scene<Life> fails { bloodshot.Error } {
+    let g = bloodshot.Geometry3D {}
+    let box = bloodshot.Mesh3D {}
+    box.push_beveled_box(v(0.92, 4.0, 0.92), 0.07, 3, bloodshot.Transform3D.at(v(0.0, -2.0, 0.0)))
+    let rig = Life { looks: history(), pillar: g.add(move box), panel: g.add(bloodshot.Mesh3D.panel()) }
+    let seq = bloodshot.Seq.new()
+    let _ = seq.beat("Word")
+    seq.seek(bloodshot.ms(500))
+    let _ = seq.beat("Life")
+    seq.seek(bloodshot.ms(3000))
+    bloodshot.Scene<Life> {
+        title: "LIFE", duration_ns: bloodshot.ms(3000), rig: move rig, geometry: move g
+        spec: bloodshot.CanvasSpec { fps: bloodshot.Fps(30u32), ..bloodshot.CanvasSpec.hd1080p60() }
+        tl: seq.compile_timeline()?, audio: []
+    }
+}
+
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost } {
+        try { bloodshot.run_cli(film()?) } catch { e => { std.sys.Stdio.eprintln("LIFE: ${e.detail}"); 1u8 } }
+    }
+}

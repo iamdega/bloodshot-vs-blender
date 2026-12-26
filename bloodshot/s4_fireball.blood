@@ -1,0 +1,92 @@
+/// Fireball. One gas solve (160 cells on the long edge) feeds flame, soot and the light on the ground. Metres, Y up.
+namespace bloodshot.s4_fireball
+
+priv fn v(x: f32, y: f32, z: f32) -> bloodshot.V3 { bloodshot.v3(x, y, z) }
+priv const TAU: f32 = 6.2831855
+
+priv fn pick(i: u64, k: i32) -> f32 { (bloodshot.Noise { seed: 3u32 }.hash(i.to_i32(), k, 0i32, 0i32) >> 8u32).to_f32() / 16777216.0 }
+
+priv struct Pit { rocks: Vec<bloodshot.MeshId>, floor: bloodshot.MeshId, panel: bloodshot.MeshId, heat: f32, soot: f32 }
+
+impl bloodshot.Painter for Pit {
+    fn draw(r: Pit, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v0: ui.View<bloodshot.PreviewMsg>) {
+        v0.stack("pit", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut _v =>
+            let t = bloodshot.secs(sample.t_ns)
+            let u = t / 2.967
+            let lens = bloodshot.Camera3D { eye: v(5.5 * u - 2.0, 1.3 + 0.5 * u, 13.5 - 1.2 * u), target: v(0.0, 3.55 + 0.5 * u, 0.0), fov_y_deg: 36.0, focus_distance: 13.0 }
+            stage.scene3d.begin(lens, bloodshot.Trace3D {
+                spp: 64u32, bounces: 4u32, denoise_passes: 3u32, coverage_filter: 0.6, environment: v(0.011, 0.016, 0.028)
+                air: bloodshot.Air3D { bounds: .Some(bloodshot.AirBox3D { center: v(0.0, 4.95, 0.0), half_size: v(4.0, 5.0, 4.0) }), distance: 40.0, steps: 48u32 }
+            })
+            let still = bloodshot.Transform3D {}
+            stage.scene3d.instance(r.floor, still, bloodshot.Material3D { albedo: v(0.035, 0.037, 0.042), roughness: 0.16 })
+            for id in r.rocks { stage.scene3d.instance(id, still, bloodshot.Material3D { albedo: v(0.08, 0.075, 0.07), roughness: 0.7 }) }
+            stage.scene3d.plume(r.panel, bloodshot.Plume3D {
+                base: v(0.0, 0.25, 0.0), radius: 1.0, height: 6.0, age_s: t - 0.1, duration_s: 2.0
+                burst: 6.0, breakup: 0.35, resolution: 160u32, velocity: v(0.0, 4.6, 0.0)
+                radiance: v(r.heat, r.heat, r.heat), soot: r.soot, turbulence: 0.95, seed: 11
+                albedo: v(0.42, 0.40, 0.39), ground_albedo: v(0.06, 0.06, 0.07)
+            })
+            let mid = v(0.0, 4.0, 0.0)
+            let up = v(0.0, 1.0, 0.0)
+            stage.scene3d.area_light(r.panel, v(-12.0, 12.0, -10.0), mid, up, 9.0, 9.0, v(4050.0, 5580.0, 9000.0))
+            stage.scene3d.area_light(r.panel, v(14.0, 9.0, 8.0), mid, up, 9.0, 9.0, v(1920.0, 2300.0, 3200.0))
+            stage.set_cinema_grade(bloodshot.gpu.CinemaGrade {
+                log_contrast: 1.05, bloom_threshold: 1.0, bloom_intensity: 0.20, bloom_radius_px: 36.0, vignette: 0.10
+            })
+        }
+    }
+}
+
+priv fn film(heat: f32, soot: f32) -> bloodshot.Scene<Pit> fails { bloodshot.Error } {
+    let g = bloodshot.Geometry3D {}
+    let floor = bloodshot.Mesh3D {}
+    floor.push_box(v(-100.0, -1.0, -100.0), v(100.0, 0.0, 100.0), 1.0)
+    let n = bloodshot.Noise { seed: 3u32 }
+    let rocks: Vec<bloodshot.MeshId> = []
+    for i in 0..46 {
+        let a = pick(i, 0i32) * TAU
+        let q = 3.2 + 7.0 * std.f32.pow(pick(i, 1i32), 1.5)
+        if std.f32.abs(q * std.f32.cos(a)) < 2.0 && std.f32.sin(a) > 0.0 { continue }
+        let z = 0.10 + 0.34 * std.f32.pow(pick(i, 2i32), 3.0)
+        let rock = bloodshot.Mesh3D.icosphere(1.0, 3u32)
+        let wide = 1.0 + 0.6 * pick(i, 3i32)
+        let tall = 0.62 + 0.3 * pick(i, 4i32)
+        for j in 0..rock.positions.len() {
+            let p = rock.positions[j]
+            let lump = 1.0 + 0.55 * n.perlin3(p.x * 1.3 + i.to_f32() * 7.0, p.y * 1.3, p.z * 1.3).value
+            let x = p.x * wide * lump * z
+            let w = p.z * lump * z
+            rock.positions[j] = v(q * std.f32.cos(a) + x * std.f32.cos(a * 3.0) - w * std.f32.sin(a * 3.0), z * 0.45 + p.y * tall * lump * z,
+                q * std.f32.sin(a) + x * std.f32.sin(a * 3.0) + w * std.f32.cos(a * 3.0))
+        }
+        bloodshot.mesh_recompute_normals(mut rock)
+        rocks.push(g.add(move rock))
+    }
+    let rig = Pit { rocks: move rocks, floor: g.add(move floor), panel: g.add(bloodshot.Mesh3D.panel()), heat, soot }
+    let seq = bloodshot.Seq.new()
+    let _ = seq.beat("Dark")
+    seq.seek(bloodshot.ms(100))
+    let _ = seq.beat("Ignite")
+    seq.seek(bloodshot.ms(3000))
+    bloodshot.Scene<Pit> {
+        title: "Fireball", duration_ns: bloodshot.ms(3000), rig: move rig, geometry: move g
+        spec: bloodshot.CanvasSpec { fps: bloodshot.Fps(30u32), ..bloodshot.CanvasSpec.hd1080p60() }
+        tl: seq.compile_timeline()?, audio: []
+    }
+}
+
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost } {
+        let params = try { bloodshot.FilmParams.parse(std.os.args())? } catch { u => return cli.report(u) }
+        try {
+            params.apply_cli_overrides()?
+            let heat = params.float(bloodshot.FloatParam { name: "heat", domain: .Look, initial: 6.0, min: 0.0, max: 100.0, help: "Flame radiance" })?
+            let soot = params.float(bloodshot.FloatParam { name: "soot", domain: .Look, initial: 1.3, min: 0.0, max: 30.0, help: "Smoke extinction" })?
+            match params.finish()? {
+                .Some(opts) => bloodshot.run_scene_cli(film(heat.to_f32(), soot.to_f32())?, opts)
+                .None => 0u8
+            }
+        } catch { e => { std.sys.Stdio.eprintln("Fireball: ${e.detail}"); 1u8 } }
+    }
+}

@@ -1,0 +1,146 @@
+/// Event Horizon. Null geodesics bent by a Schwarzschild mass, through a hot, turbulent disk.
+/// One unit is the Schwarzschild radius. Every pixel integrates its own light path on the GPU.
+namespace bloodshot.s1_blackhole
+
+priv const KERNEL: str = "
+inline float eh_hash(int3 c) {
+    return bm_u01(bm_hash32(uint(c.x) * 73856093u ^ uint(c.y) * 19349663u ^ uint(c.z) * 83492791u));
+}
+inline float eh_noise(float3 p) {
+    float3 b = floor(p); float3 f = p - b; int3 i = int3(b);
+    f = f * f * f * (f * (f * 6.0f - 15.0f) + 10.0f);
+    float a0 = mix(eh_hash(i), eh_hash(i + int3(1, 0, 0)), f.x);
+    float a1 = mix(eh_hash(i + int3(0, 1, 0)), eh_hash(i + int3(1, 1, 0)), f.x);
+    float a2 = mix(eh_hash(i + int3(0, 0, 1)), eh_hash(i + int3(1, 0, 1)), f.x);
+    float a3 = mix(eh_hash(i + int3(0, 1, 1)), eh_hash(i + int3(1, 1, 1)), f.x);
+    return mix(mix(a0, a1, f.y), mix(a2, a3, f.y), f.z);
+}
+inline float eh_fbm(float3 p) {
+    float s = 0.0f; float a = 0.5f;
+    for (int o = 0; o < 4; o++) { s += a * eh_noise(p); p = p * 2.03f + float3(17.0f, 5.0f, 11.0f); a *= 0.5f; }
+    return s / 0.9375f;
+}
+inline float3 eh_stars(float3 d) {
+    float3 sum = float3(0.0f);
+    for (int k = 0; k < 2; k++) {
+        float freq = 90.0f + 120.0f * float(k);
+        float3 q = d * freq; float3 b = floor(q); int3 c = int3(b) + int3(k * 911, 0, 0);
+        float h = eh_hash(c);
+        if (h > 0.975f) {
+            float3 at = float3(eh_hash(c + int3(7, 0, 0)), eh_hash(c + int3(0, 7, 0)), eh_hash(c + int3(0, 0, 7))) * 0.6f + 0.2f;
+            float r = length(q - b - at);
+            float mag = pow(eh_hash(c + int3(3, 5, 0)), 6.0f) * 9.0f + 0.35f;
+            float3 tint = mix(float3(1.0f, 0.72f, 0.5f), float3(0.6f, 0.76f, 1.0f), eh_hash(c + int3(1, 9, 4)));
+            sum += tint * mag * exp(-r * r * 70.0f);
+        }
+    }
+    float lat = dot(d, normalize(float3(0.36f, 0.86f, -0.36f)));
+    float dust = eh_fbm(d * 5.0f + 3.0f);
+    float band = exp(-lat * lat * 16.0f) * smoothstep(0.32f, 0.78f, dust);
+    float3 neb = mix(float3(0.10f, 0.13f, 0.30f), float3(0.42f, 0.20f, 0.16f), eh_fbm(d * 9.0f + 21.0f));
+    return sum + neb * band * 0.55f;
+}
+inline float3 eh_trace(float3 p, float3 v, float now, float jitter) {
+    float3 hv = cross(p, v); float h2 = dot(hv, hv);
+    float3 light = float3(0.0f); float clear = 1.0f; bool fell = false;
+    for (int i = 0; i < 420; i++) {
+        float r = length(p);
+        if (r < 1.02f) { fell = true; break; }
+        if (r > 34.0f && dot(p, v) > 0.0f) break;
+        float thick = 0.045f * r + 0.02f;
+        float ds = clamp(0.085f * (r - 0.75f), 0.03f, 1.6f);
+        bool slab = r < 14.5f && abs(p.y) < thick * 2.4f + abs(v.y) * ds;
+        if (slab) ds = min(ds, max(thick * 0.55f, 0.05f));
+        if (i == 0) ds *= jitter;
+        float3 a0 = p * (-1.5f * h2 / (r * r * r * r * r));
+        p += v * ds + a0 * (0.5f * ds * ds);
+        float r1 = length(p);
+        float3 a1 = p * (-1.5f * h2 / (r1 * r1 * r1 * r1 * r1));
+        v += (a0 + a1) * (0.5f * ds);
+        float rd = length(p.xz);
+        if (!slab || rd < 2.4f || rd > 14.0f) continue;
+        float fall = exp(-2.0f * (p.y / thick) * (p.y / thick));
+        if (fall < 0.004f) continue;
+        float edge = smoothstep(2.5f, 3.3f, rd) * (1.0f - smoothstep(7.0f, 13.6f, rd));
+        float spin = 3.6f * pow(3.0f / rd, 1.5f);
+        float ang = atan2(p.z, p.x) - spin * now;
+        float2 ring = float2(cos(ang), sin(ang));
+        float n = eh_fbm(float3(rd * 2.6f, ring.x * 2.7f + 31.0f, ring.y * 2.7f + p.y * 2.0f));
+        float fine = eh_fbm(float3(rd * 9.0f + 50.0f, ring.x * 6.0f, ring.y * 6.0f));
+        float dens = edge * fall * pow(clamp((0.7f * n + 0.3f * fine - 0.33f) * 2.7f, 0.0f, 1.6f), 2.3f);
+        float beta = sqrt(0.5f / max(rd - 1.0f, 1.0f));
+        float3 drift = float3(-p.z, 0.0f, p.x) / rd;
+        float g = sqrt(max(1.0f - beta * beta, 0.05f)) / (1.0f + beta * dot(drift, normalize(v))) * sqrt(max(1.0f - 1.0f / rd, 0.05f));
+        float heat = pow(3.2f / rd, 0.75f) * g * 1.55f;
+        float3 glow = float3(1.0f, exp(-0.55f / heat), exp(-1.22f / heat)) * pow(heat, 3.2f);
+        light += clear * glow * dens * ds * 3.1f;
+        clear *= exp(-dens * ds * 2.4f);
+        if (clear < 0.01f) break;
+    }
+    if (!fell && clear > 0.01f) light += clear * eh_stars(normalize(v));
+    return light;
+}
+kernel void event_horizon(device uchar4 *img [[buffer(0)]], constant BmCustomUni &u [[buffer(1)]], uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= u.rw || gid.y >= u.rh) return;
+    uint gx = u.x0 + gid.x; uint gy = u.y0 + gid.y;
+    if (gx >= u.w || gy >= u.h) return;
+    float3 eye = float3(u.params[0], u.params[1], u.params[2]);
+    float3 fwd = normalize(float3(u.params[3], u.params[4], u.params[5]) - eye);
+    float3 side = normalize(cross(fwd, float3(0.0f, 1.0f, 0.0f))); float3 lift = cross(side, fwd);
+    float cr = cos(u.params[6]); float sr = sin(u.params[6]);
+    float3 rx = side * cr + lift * sr; float3 ry = lift * cr - side * sr;
+    float3 sum = float3(0.0f);
+    for (int s = 0; s < 4; s++) {
+        uint k = bm_hash32(gx + gy * 4099u + uint(s) * 1299709u + uint(u.time_s * 960.0f) * 7919u);
+        float2 off = float2(float(s & 1), float(s >> 1)) * 0.5f + 0.5f * float2(bm_u01(k), bm_u01(bm_hash32(k + 1u)));
+        float2 q = (float2(float(gx), float(gy)) + off - 0.5f * float2(float(u.w), float(u.h))) / float(u.h) * 2.0f * u.params[7];
+        float3 c = eh_trace(eye, normalize(fwd + rx * q.x - ry * q.y), u.time_s, 0.35f + 0.65f * bm_u01(bm_hash32(k + 2u)));
+        sum += c / (1.0f + 0.06f * max(c.x, max(c.y, c.z)));
+    }
+    float3 c = sum * 0.25f * u.params[8];
+    c = clamp((c * (2.51f * c + 0.03f)) / (c * (2.43f * c + 0.59f) + 0.14f), 0.0f, 1.0f);
+    c = bm_to_srgb(c) * 255.0f + bm_u01(bm_hash32(gx * 131u + gy * 7919u));
+    img[gy * u.stride + gx] = uchar4(uchar(min(c.z, 255.0f)), uchar(min(c.y, 255.0f)), uchar(min(c.x, 255.0f)), 255);
+}
+"
+
+@derive(Copy)
+priv struct Hole { hole: bloodshot.gpu.ShaderId }
+
+impl bloodshot.Painter for Hole {
+    fn draw(r: Hole, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+        v.stack("space", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut _v =>
+            let t = bloodshot.secs(sample.t_ns)
+            let u = t / 3.0
+            let az = -0.55 + 0.60 * u
+            let far = 21.0 - 7.5 * u
+            let tilt = 0.115 + 0.12 * u
+            let p = bloodshot.gpu.CustomParams.zero()
+                .vec4(0, far * std.f32.sin(az) * std.f32.cos(tilt), far * std.f32.sin(tilt), far * std.f32.cos(az) * std.f32.cos(tilt), 0.0)
+                .vec4(4, 0.0, 0.0, 0.24 - 0.14 * u, 0.46).set(8, 1.0)
+            stage.full_frame(r.hole.stamp(p), t)
+            stage.set_cinema_grade(bloodshot.gpu.CinemaGrade {
+                log_contrast: 1.0, bloom_threshold: 0.72, bloom_intensity: 0.22, bloom_radius_px: 34.0, vignette: 0.12
+            })
+        }
+    }
+}
+
+priv fn film() -> bloodshot.Scene<Hole> fails { bloodshot.Error } {
+    let bank = bloodshot.gpu.ShaderTable {}
+    let hole = bank.add(bloodshot.gpu.CustomShaderSpec { id: 0u32, name: "event_horizon", entry: "event_horizon", msl: KERNEL })?
+    let seq = bloodshot.Seq.new()
+    let _ = seq.beat("Fall")
+    seq.seek(bloodshot.ms(3000))
+    bloodshot.Scene<Hole> {
+        title: "Event Horizon", duration_ns: bloodshot.ms(3000), rig: Hole { hole }, shaders: move bank
+        spec: bloodshot.CanvasSpec { fps: bloodshot.Fps(30u32), shutter_samples: bloodshot.SubSamples(4u8), ..bloodshot.CanvasSpec.hd1080p60() }
+        tl: seq.compile_timeline()?, audio: []
+    }
+}
+
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost } {
+        try { bloodshot.run_cli(film()?) } catch { e => { std.sys.Stdio.eprintln("Event Horizon: ${e.detail}"); 1u8 } }
+    }
+}

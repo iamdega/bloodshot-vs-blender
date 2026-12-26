@@ -1,0 +1,122 @@
+{
+  "s1_blackhole": {
+    "bloodshot": {
+      "render_s": 15.22,
+      "compile_s": 13.67,
+      "create_s": 95.7,
+      "peak_vram_mb": 317,
+      "peak_ram_mb": 334,
+      "avg_gpu_watts": 120,
+      "avg_gpu_util_percent": 26
+    },
+    "blender": {
+      "render_s": 35.27,
+      "compile_s": 0,
+      "create_s": 140.6,
+      "peak_vram_mb": 2293,
+      "peak_ram_mb": 1901,
+      "avg_gpu_watts": 137,
+      "avg_gpu_util_percent": 33
+    }
+  },
+  "s2_life": {
+    "bloodshot": {
+      "render_s": 111.77,
+      "compile_s": 13.65,
+      "create_s": 74.6,
+      "peak_vram_mb": 665,
+      "peak_ram_mb": 834,
+      "avg_gpu_watts": 109,
+      "avg_gpu_util_percent": 80
+    },
+    "blender": {
+      "render_s": 141.81,
+      "compile_s": 0,
+      "create_s": 63.8,
+      "peak_vram_mb": 2541,
+      "peak_ram_mb": 1871,
+      "avg_gpu_watts": 192,
+      "avg_gpu_util_percent": 89
+    }
+  },
+  "s3_wrecker": {
+    "bloodshot": {
+      "render_s": 266.09,
+      "compile_s": 13.71,
+      "create_s": 112.5,
+      "peak_vram_mb": 676,
+      "peak_ram_mb": 928,
+      "avg_gpu_watts": 129,
+      "avg_gpu_util_percent": 90
+    },
+    "blender": {
+      "render_s": 103.31,
+      "compile_s": 0,
+      "create_s": 44.6,
+      "peak_vram_mb": 2551,
+      "peak_ram_mb": 1866,
+      "avg_gpu_watts": 191,
+      "avg_gpu_util_percent": 84
+    }
+  },
+  "s4_fireball": {
+    "bloodshot": {
+      "render_s": 212.08,
+      "compile_s": 38.76,
+      "create_s": 150.8,
+      "peak_vram_mb": 1087,
+      "peak_ram_mb": 1959,
+      "avg_gpu_watts": 76,
+      "avg_gpu_util_percent": 15
+    },
+    "blender": {
+      "render_s": 407.75,
+      "compile_s": 0,
+      "create_s": 244.9,
+      "peak_vram_mb": 3015,
+      "peak_ram_mb": 2039,
+      "avg_gpu_watts": 130,
+      "avg_gpu_util_percent": 63
+    }
+  },
+  "s5_jewel": {
+    "bloodshot": {
+      "render_s": 486.99,
+      "compile_s": 13.46,
+      "create_s": 129.3,
+      "peak_vram_mb": 556,
+      "peak_ram_mb": 605,
+      "avg_gpu_watts": 112,
+      "avg_gpu_util_percent": 96
+    },
+    "blender": {
+      "render_s": 140.87,
+      "compile_s": 0,
+      "create_s": 28.3,
+      "peak_vram_mb": 3297,
+      "peak_ram_mb": 1964,
+      "avg_gpu_watts": 185,
+      "avg_gpu_util_percent": 88
+    }
+  },
+  "s6_type": {
+    "bloodshot": {
+      "render_s": 13.03,
+      "compile_s": 8.12,
+      "create_s": 53.5,
+      "peak_vram_mb": 287,
+      "peak_ram_mb": 314,
+      "avg_gpu_watts": 37,
+      "avg_gpu_util_percent": 10
+    },
+    "blender": {
+      "render_s": 12.68,
+      "compile_s": 0,
+      "create_s": 47.1,
+      "peak_vram_mb": 2501,
+      "peak_ram_mb": 1520,
+      "avg_gpu_watts": 119,
+      "avg_gpu_util_percent": 54
+    }
+  }
+}

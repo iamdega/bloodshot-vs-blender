@@ -1,0 +1,165 @@
+/// Kinetic type. Flat shapes and free letters on a 960 x 540 point stage, sixteen shutter samples a frame.
+namespace bloodshot.s6_type
+
+priv const PI: f32 = 3.1415927
+priv const HEAVY: u8 = 16u8
+priv const INK: ui.Color = ui.Color.srgb(17u8, 18u8, 28u8, 1.0)
+priv const CORAL: ui.Color = ui.Color.srgb(255u8, 112u8, 84u8, 1.0)
+priv const EMBER: ui.Color = ui.Color.srgb(222u8, 84u8, 60u8, 1.0)
+priv const COBALT: ui.Color = ui.Color.srgb(44u8, 70u8, 232u8, 1.0)
+priv const AZURE: ui.Color = ui.Color.srgb(70u8, 100u8, 250u8, 1.0)
+priv const SUN: ui.Color = ui.Color.srgb(255u8, 200u8, 56u8, 1.0)
+priv const PAPER: ui.Color = ui.Color.srgb(252u8, 244u8, 226u8, 1.0)
+
+priv fn go(t: f32, at: f32, dur: f32) -> f32 { ui.clamp01((t - at) / dur) }
+priv fn out3(u: f32) -> f32 { 1.0 - (1.0 - u) * (1.0 - u) * (1.0 - u) }
+priv fn out5(u: f32) -> f32 { 1.0 - (1.0 - u) * (1.0 - u) * (1.0 - u) * (1.0 - u) * (1.0 - u) }
+priv fn pop(u: f32) -> f32 { let w = u - 1.0; 1.0 + 2.9 * w * w * w + 1.9 * w * w }
+priv fn whip(u: f32) -> f32 { if u < 0.5 { 4.0 * u * u * u } else { 1.0 - 4.0 * (1.0 - u) * (1.0 - u) * (1.0 - u) } }
+priv fn hump(t: f32, at: f32, dur: f32) -> f32 { std.f32.sin(PI * go(t, at, dur)) }
+
+priv fn rect(mut stage: bloodshot.Stage, x: f32, y: f32, w: f32, h: f32, ink: ui.Color) {
+    if w <= 0.02 || h <= 0.02 { return }
+    let p = [ui.canvas.Pt.new(x, y), ui.canvas.Pt.new(x + w, y), ui.canvas.Pt.new(x + w, y + h), ui.canvas.Pt.new(x, y + h)]
+    stage.fill_polygon(p, ink, 1.0)
+}
+priv fn disc(mut stage: bloodshot.Stage, x: f32, y: f32, r: f32, ink: ui.Color) {
+    if r <= 0.05 { return }
+    // Once a wipe covers the frame a plain rectangle avoids the fan's hairline seams.
+    if r >= 579.0 && (r >= 1129.0 || y < 500.0) { return rect(mut stage, 0.0, 0.0, 960.0, 540.0, ink) }
+    let p = [ui.canvas.Pt.new(x, y); 128]
+    for i in 0..128 {
+        let a = 2.0 * PI * i.to_f32() / 128.0
+        p[i] = ui.canvas.Pt.new(x + r * std.f32.cos(a), y + r * std.f32.sin(a))
+    }
+    stage.fill_polygon(p, ink, 1.0)
+}
+priv fn tile(mut stage: bloodshot.Stage, x: f32, y: f32, h: f32, turn: f32, ink: ui.Color) {
+    if h <= 0.05 { return }
+    let c = h * std.f32.cos(turn)
+    let s = h * std.f32.sin(turn)
+    let p = [ui.canvas.Pt.new(x - c + s, y - s - c), ui.canvas.Pt.new(x + c + s, y + s - c), ui.canvas.Pt.new(x + c - s, y + s + c), ui.canvas.Pt.new(x - c - s, y - s + c)]
+    stage.fill_polygon(p, ink, 1.0)
+}
+
+priv struct Word { ink: Vec<bloodshot.TextAnimatorLayout>, x: Vec<f32>, width: f32 }
+@derive(Copy)
+priv struct Pose { dx: f32 = 0.0, dy: f32 = 0.0, sx: f32 = 1.0, sy: f32 = 1.0, turn: f32 = 0.0 }
+
+priv fn word(text: str, size: f32) -> Word needs { bloodshot.TextHost } fails { bloodshot.Error } {
+    let out = Word { ink: [], x: [], width: 0.0 }
+    let sf = bloodshot.SfText {}
+    for i in 0..text.len {
+        let s = text[i..i + 1].clone()
+        let made = try { sf.animator_layout(s, bloodshot.TypeStyle.new(size, HEAVY, PAPER))? } catch {
+            _e => fail bloodshot.Error { kind: bloodshot.ErrorKind.Verify, detail: "no outline for ${s}" }
+        }
+        out.ink.push(move made)
+        out.x.push(out.width)
+        out.width = out.width + bloodshot.exact_advance(s, size, HEAVY) - 0.02 * size
+    }
+    out.width = out.width + 0.02 * size
+    out
+}
+priv fn Word.letter(w: Word, mut stage: bloodshot.Stage, i: u64, left: f32, base: f32, p: Pose, ink: ui.Color) {
+    if p.sx.abs() < 0.004 || p.sy.abs() < 0.004 || w.ink[i].clusters.len() == 0 { return }
+    let _ = stage.animated_text(w.ink[i], left + w.x[i], base - w.ink[i].clusters[0].y, [bloodshot.TextAnimator {
+        tx: p.dx, ty: p.dy, sx: p.sx, sy: p.sy, rotate_deg: p.turn, fill: .Some(ink)
+    }], [bloodshot.RangeSelector {}], 0)
+}
+
+priv struct Reel { three: Word, seconds: Word, two: Word, engines: Word }
+
+priv fn three(r: Reel, mut stage: bloodshot.Stage, t: f32) {
+    rect(mut stage, 0.0, 0.0, 960.0, 540.0, INK)
+    let dots = [SUN, CORAL, AZURE]
+    for i in 0..3 {
+        let at = 0.28 + 0.1 * i.to_f32()
+        if t > at { disc(mut stage, 410.0 + 70.0 * i.to_f32(), 118.0, 17.0 * pop(go(t, at, 0.2)), dots[i]) }
+    }
+    for i in 0..r.three.ink.len() {
+        let k = i.to_f32()
+        let u = go(t, 0.02 + 0.045 * k, 0.30)
+        r.three.letter(mut stage, i, 480.0 - r.three.width * 0.5, 375.0, Pose {
+            dy: (1.0 - out5(u)) * 330.0 - 18.0 * hump(t, 0.50 + 0.03 * k, 0.2), sy: 1.0 + 0.35 * std.f32.sin(PI * u) * (1.0 - u)
+        }, PAPER)
+    }
+}
+priv fn seconds(r: Reel, mut stage: bloodshot.Stage, t: f32) {
+    disc(mut stage, 480.0, 270.0, 580.0 * whip(go(t, 0.72, 0.26)), CORAL)
+    for i in 0..r.seconds.ink.len() {
+        let u = go(t, 0.86 + 0.025 * i.to_f32(), 0.2)
+        if u <= 0.0 { continue }
+        let p = pop(u)
+        r.seconds.letter(mut stage, i, 480.0 - r.seconds.width * 0.5, 330.0, Pose { dy: if i % 2 == 1 { -120.4 * (1.0 - p) } else { 0.0 }, sy: p }, INK)
+    }
+    let g = out3(go(t, 0.92, 0.2))
+    rect(mut stage, 480.0 - 330.0 * g, 380.0, 660.0 * g, 16.0, EMBER)
+    rect(mut stage, 150.0, 380.0, 660.0 * go(t, 1.0, 0.6), 16.0, PAPER)
+}
+priv fn two(r: Reel, mut stage: bloodshot.Stage, t: f32) {
+    disc(mut stage, 0.0, 540.0, 1130.0 * whip(go(t, 1.50, 0.28)), COBALT)
+    for j in 0..9 {
+        for i in 0..16 {
+            let x = 30.0 + 60.0 * i.to_f32()
+            let y = 30.0 + 60.0 * j.to_f32()
+            let d = std.f32.sqrt((x - 480.0) * (x - 480.0) + (y - 270.0) * (y - 270.0)) / 550.0
+            let h = (13.0 + 9.0 * std.f32.sin(2.0 * PI * (t * 1.6 - d * 1.5))) * out3(go(t, 1.62 + 0.12 * d, 0.2))
+            tile(mut stage, x, y, h, (t - 1.6) * 2.2 + d * 2.0, if (i * 7 + j * 3) % 11 == 0 { SUN } else { AZURE })
+        }
+    }
+    for i in 0..r.two.ink.len() {
+        let u = go(t, 1.70 + 0.05 * i.to_f32(), 0.24)
+        if u <= 0.0 { continue }
+        r.two.letter(mut stage, i, 480.0 - r.two.width * 0.5, 375.0, Pose {
+            dy: -20.0 * hump(t, 2.0 + 0.03 * i.to_f32(), 0.18), sx: pop(u), sy: pop(u), turn: -25.2 * (1.0 - out3(u))
+        }, PAPER)
+    }
+}
+priv fn engines(r: Reel, mut stage: bloodshot.Stage, t: f32) {
+    for i in 0..8 {
+        let h = 542.0 * whip(go(t, 2.14 + 0.022 * i.to_f32(), 0.24))
+        rect(mut stage, 120.0 * i.to_f32() - 0.5, 541.0 - h, 121.0, h, INK)
+    }
+    let left = 460.0 - r.engines.width * 0.5
+    for i in 0..r.engines.ink.len() {
+        let u = go(t, 2.34 + 0.028 * i.to_f32(), 0.26)
+        if u <= 0.0 { continue }
+        r.engines.letter(mut stage, i, left, 325.0, Pose { dy: -400.0 * (1.0 - pop(u)) }, PAPER)
+    }
+    rect(mut stage, left, 352.0, r.engines.width * out5(go(t, 2.55, 0.35)), 10.0, CORAL)
+    let fall = go(t, 2.5, 0.18)
+    if t > 2.5 { disc(mut stage, left + r.engines.width + 30.0, -40.0 + 350.0 * fall * fall - 60.0 * hump(t, 2.68, 0.2) - 14.0 * hump(t, 2.88, 0.1), 15.0, SUN) }
+}
+
+impl bloodshot.Painter for Reel {
+    fn draw(r: Reel, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v0: ui.View<bloodshot.PreviewMsg>) {
+        v0.stack("reel", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut _v =>
+            let t = bloodshot.secs(sample.t_ns)
+            if t < 0.99 { three(r, mut stage, t) }
+            if t > 0.72 && t < 1.79 { seconds(r, mut stage, t) }
+            if t > 1.50 && t < 2.55 { two(r, mut stage, t) }
+            if t > 2.14 { engines(r, mut stage, t) }
+        }
+    }
+}
+
+priv fn film() -> bloodshot.Scene<Reel> needs { bloodshot.TextHost } fails { bloodshot.Error } {
+    if !bloodshot.register_font_file("C:/Windows/Fonts/seguibl.ttf", HEAVY) {
+        fail bloodshot.Error { kind: bloodshot.ErrorKind.Io, detail: "cannot load Segoe UI Black" }
+    }
+    let seq = bloodshot.Seq.new()
+    let _ = seq.beat("Three")
+    seq.seek(bloodshot.ms(3000))
+    bloodshot.Scene<Reel> {
+        title: "Kinetic type", duration_ns: bloodshot.ms(3000), tl: seq.compile_timeline()?, audio: []
+        spec: bloodshot.CanvasSpec { fps: bloodshot.Fps(30u32), shutter_samples: bloodshot.SubSamples(16u8), ..bloodshot.CanvasSpec.hd1080p60() }
+        rig: Reel { three: word("THREE", 210.0)?, seconds: word("SECONDS", 172.0)?, two: word("TWO", 300.0)?, engines: word("ENGINES", 172.0)? }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost } {
+        try { bloodshot.run_cli(film()?) } catch { e => { std.sys.Stdio.eprintln("Kinetic type: ${e.detail}"); 1u8 } }
+    }
+}

@@ -1,0 +1,139 @@
+/// Jewel. A dispersive brilliant inside three spinning metal rings, over a black mirror and 26 glass beads.
+namespace bloodshot.s5_jewel
+
+priv fn v(x: f32, y: f32, z: f32) -> bloodshot.V3 { bloodshot.v3(x, y, z) }
+priv const TAU: f32 = 6.2831855
+priv const MID: bloodshot.V3 = bloodshot.V3 { x: 0.0, y: 2.6, z: 0.0 }
+priv fn pick(i: u64, k: i32) -> f32 { (bloodshot.Noise { seed: 21u32 }.hash(i.to_i32(), k, 0i32, 0i32) >> 8u32).to_f32() / 16777216.0 }
+
+priv fn ring(mut out: Vec<bloodshot.V3>, n: u64, r: f32, y: f32, off: f32) {
+    for i in 0..n {
+        let a = (i.to_f32() + off) / n.to_f32() * TAU
+        out.push(v(r * std.f32.cos(a), y, r * std.f32.sin(a)))
+    }
+}
+/// A 57-facet style brilliant: table, stars, kites, girdle, pavilion. Every facet is flat.
+priv fn brilliant() -> bloodshot.Mesh3D {
+    let p: Vec<bloodshot.V3> = []
+    ring(mut p, 8, 0.55, 0.36, 0.0)
+    ring(mut p, 8, 0.80, 0.215, 0.5)
+    ring(mut p, 16, 1.0, 0.03, 0.0)
+    ring(mut p, 16, 1.0, -0.02, 0.0)
+    ring(mut p, 8, 0.46, -0.50, 0.5)
+    p.push(v(0.0, -0.88, 0.0))
+    let m = bloodshot.Mesh3D {}
+    for i in 0..8 {
+        let j = (i + 1) % 8
+        let k = (i + 7) % 8
+        let g = 2 * i
+        if i > 0 && i < 7 { facet(mut m, p, 0, i, i + 1) }
+        facet(mut m, p, i, 8 + i, j)
+        facet(mut m, p, i, 8 + k, 16 + g)
+        facet(mut m, p, i, 16 + g, 8 + i)
+        facet(mut m, p, 8 + i, 16 + g, 17 + g)
+        facet(mut m, p, 8 + i, 17 + g, 16 + (g + 2) % 16)
+        facet(mut m, p, 48 + i, 32 + g, 33 + g)
+        facet(mut m, p, 48 + i, 33 + g, 32 + (g + 2) % 16)
+        facet(mut m, p, 32 + g, 48 + k, 56)
+        facet(mut m, p, 32 + g, 56, 48 + i)
+    }
+    for j in 0..16 {
+        let n = (j + 1) % 16
+        facet(mut m, p, 16 + j, 16 + n, 32 + n)
+        facet(mut m, p, 16 + j, 32 + n, 32 + j)
+    }
+    m
+}
+/// One flat triangle, wound to face away from the stone's heart.
+priv fn facet(mut m: bloodshot.Mesh3D, p: Vec<bloodshot.V3>, a: u64, b: u64, c: u64) {
+    let raw = p[b].sub(p[a]).cross(p[c].sub(p[a])).unit()
+    let out = raw.dot(p[a].add(p[b]).add(p[c])) > 0.0
+    let n = if out { raw } else { raw.mul(-1.0) }
+    let at = m.positions.len()
+    m.vertex(p[a], n, 0.0, 0.0)
+    m.vertex(p[b], n, 0.0, 0.0)
+    m.vertex(p[c], n, 0.0, 0.0)
+    if out { m.triangle(at, at + 1, at + 2) } else { m.triangle(at, at + 2, at + 1) }
+}
+
+priv struct Vitrine {
+    stone: bloodshot.MeshId, bead: bloodshot.MeshId, floor: bloodshot.MeshId, panel: bloodshot.MeshId
+    gold: bloodshot.MeshId, steel: bloodshot.MeshId, rose: bloodshot.MeshId
+}
+priv fn turned(axis: bloodshot.V3, angle: f32) -> bloodshot.Transform3D {
+    bloodshot.Transform3D { origin: MID, ..bloodshot.transform_axis_angle(axis.unit(), angle) }
+}
+priv fn lens(t: f32) -> bloodshot.Camera3D {
+    let u = t / 3.0
+    let a = -0.42 + 0.62 * u
+    let d = 10.6 - 2.3 * u
+    bloodshot.Camera3D { eye: v(d * std.f32.sin(a), 3.5 - 0.5 * u, d * std.f32.cos(a)), target: v(0.0, 2.30, 0.0), fov_y_deg: 32.0, focus_distance: d - 0.6, lens_radius: 0.07 }
+}
+
+impl bloodshot.Painter for Vitrine {
+    fn draw(r: Vitrine, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v0: ui.View<bloodshot.PreviewMsg>) {
+        v0.stack("vitrine", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut _v =>
+            let t = bloodshot.secs(sample.t_ns)
+            let e = t + 0.5 / 30.0
+            stage.scene3d.begin_shutter(lens(t), lens(e), bloodshot.Trace3D {
+                spp: 128u32, bounces: 12u32, denoise_passes: 2u32, coverage_filter: 0.6, environment: v(0.010, 0.012, 0.020), firefly_limit: 12.0
+            })
+            stage.scene3d.instance(r.floor, bloodshot.Transform3D {}, bloodshot.Material3D { albedo: v(0.012, 0.013, 0.018), roughness: 0.14 })
+            let tilt = v(0.20, 1.0, 0.08)
+            stage.scene3d.moving_instance_trs(r.stone, turned(tilt, 1.5 * t).scaled(1.12, 1.12, 1.12), turned(tilt, 1.5 * e).scaled(1.12, 1.12, 1.12), bloodshot.Material3D {
+                albedo: v(1.0, 1.0, 1.0), roughness: 0.0, ior: 2.417, transmission: 1.0, dispersion: 0.03
+            })
+            let x = v(1.0, 0.0, 0.0)
+            let z = v(0.0, 0.0, 1.0)
+            let w = v(1.0, 0.0, 1.0)
+            stage.scene3d.moving_instance_trs(r.gold, turned(x, 0.7 + 1.9 * t), turned(x, 0.7 + 1.9 * e), bloodshot.Material3D { albedo: v(1.0, 0.70, 0.27), metallic: 1.0, roughness: 0.10 })
+            stage.scene3d.moving_instance_trs(r.steel, turned(z, 1.2 - 1.6 * t), turned(z, 1.2 - 1.6 * e), bloodshot.Material3D { albedo: v(0.80, 0.83, 0.88), metallic: 1.0, roughness: 0.07 })
+            stage.scene3d.moving_instance_trs(r.rose, turned(w, 1.9 + 1.3 * t), turned(w, 1.9 + 1.3 * e), bloodshot.Material3D { albedo: v(0.96, 0.45, 0.32), metallic: 1.0, roughness: 0.14 })
+            let inks = [v(0.10, 3.4, 4.2), v(3.8, 0.35, 2.4), v(4.2, 2.6, 0.12), v(0.12, 1.3, 5.0), v(1.6, 4.0, 0.35)]
+            for i in 0..26 {
+                let a = pick(i, 0i32) * TAU
+                let q = 1.9 + 3.8 * pick(i, 1i32)
+                let s = 0.15 + 0.27 * pick(i, 2i32)
+                stage.scene3d.instance(r.bead, bloodshot.Transform3D.at(v(q * std.f32.cos(a), s, q * std.f32.sin(a))).scaled(s, s, s), bloodshot.Material3D {
+                    albedo: v(1.0, 1.0, 1.0), roughness: 0.0, ior: 1.5, transmission: 1.0, sigma_a: inks[i % 5].mul(0.9 / s * 0.3)
+                })
+            }
+            let up = v(0.0, 1.0, 0.0)
+            stage.scene3d.area_light(r.panel, v(-5.5, 6.0, 4.0), MID, up, 1.2, 6.0, v(900.0, 860.0, 780.0))
+            stage.scene3d.area_light(r.panel, v(6.0, 5.0, -2.5), MID, up, 1.0, 6.0, v(420.0, 600.0, 950.0))
+            stage.scene3d.area_light(r.panel, v(0.5, 9.5, 0.5), MID, v(0.0, 0.0, 1.0), 3.0, 3.0, v(520.0, 500.0, 480.0))
+            for i in 0..12 {
+                let a = i.to_f32() / 12.0 * TAU + 0.2
+                let y = 4.2 + 2.4 * std.f32.sin(i.to_f32() * 2.4)
+                stage.scene3d.area_light(r.panel, v(7.0 * std.f32.cos(a), y, 7.0 * std.f32.sin(a)), MID, up, 0.30, 0.30, v(46.0, 44.0, 40.0))
+            }
+            stage.set_cinema_grade(bloodshot.gpu.CinemaGrade {
+                log_contrast: 1.06, bloom_threshold: 1.0, bloom_intensity: 0.14, bloom_radius_px: 24.0, vignette: 0.14
+            })
+        }
+    }
+}
+
+priv fn film() -> bloodshot.Scene<Vitrine> fails { bloodshot.Error } {
+    let g = bloodshot.Geometry3D {}
+    let floor = bloodshot.Mesh3D {}
+    floor.push_box(v(-80.0, -1.0, -80.0), v(80.0, 0.0, 80.0), 1.0)
+    let rig = Vitrine {
+        stone: g.add(brilliant()), bead: g.add(bloodshot.Mesh3D.sphere(1.0, 64)), floor: g.add(move floor), panel: g.add(bloodshot.Mesh3D.panel())
+        gold: g.add(bloodshot.mesh_torus(1.60, 0.085, 256, 48)), steel: g.add(bloodshot.mesh_torus(1.92, 0.065, 256, 48)), rose: g.add(bloodshot.mesh_torus(2.24, 0.055, 256, 48))
+    }
+    let seq = bloodshot.Seq.new()
+    let _ = seq.beat("Turn")
+    seq.seek(bloodshot.ms(3000))
+    bloodshot.Scene<Vitrine> {
+        title: "Jewel", duration_ns: bloodshot.ms(3000), rig: move rig, geometry: move g
+        spec: bloodshot.CanvasSpec { fps: bloodshot.Fps(30u32), ..bloodshot.CanvasSpec.hd1080p60() }
+        tl: seq.compile_timeline()?, audio: []
+    }
+}
+
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost } {
+        try { bloodshot.run_cli(film()?) } catch { e => { std.sys.Stdio.eprintln("Jewel: ${e.detail}"); 1u8 } }
+    }
+}

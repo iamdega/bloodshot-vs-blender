@@ -1,0 +1,64 @@
+// Null geodesics around a Schwarzschild mass, through a hot, turbulent disk. One unit is the Schwarzschild radius.
+float fbm4(point q) {
+    point p = q; float s = 0, a = .5;
+    for (int o = 0; o < 4; o++) { s += a*noise("uperlin", p); p = p*2.03 + point(17, 5, 11); a *= .5; }
+    return (s/.9375 - .5)*1.45 + .5;
+}
+color stars(vector d) {
+    color sum = 0;
+    for (int k = 0; k < 2; k++) {
+        point q = d*(90 + 120*k); point c = point(floor(q[0]), floor(q[1]), floor(q[2])) + point(k*911, 0, 0);
+        float h = hashnoise(c);
+        if (h > .975) {
+            point at = point(hashnoise(c + point(7, 0, 0)), hashnoise(c + point(0, 7, 0)), hashnoise(c + point(0, 0, 7)))*.6 + .2;
+            float r = distance(q - point(floor(q[0]), floor(q[1]), floor(q[2])), at);
+            float mag = pow(hashnoise(c + point(3, 5, 0)), 6)*9 + .35;
+            sum += mix(color(1, .72, .5), color(.6, .76, 1), hashnoise(c + point(1, 9, 4)))*mag*exp(-r*r*70);
+        }
+    }
+    float lat = dot(d, normalize(vector(.36, .86, -.36)));
+    float band = exp(-lat*lat*16)*smoothstep(.32, .78, fbm4(d*5 + 3));
+    return sum + mix(color(.10, .13, .30), color(.42, .20, .16), fbm4(d*9 + 21))*band*.55;
+}
+float aces(float x) { return clamp((x*(2.51*x + .03))/(x*(2.43*x + .59) + .14), 0, 1); }
+shader event_horizon(point UV = P, float Now = 0, output color Out = 0) {
+    float prog = Now/3, az = -.55 + .60*prog, far = 21 - 7.5*prog, tilt = .115 + .12*prog, roll = .24 - .14*prog;
+    float seed = hashnoise(P*7919.1), now = Now + (hashnoise(P*3571.7 + 5) - .5)*.5/30;
+    point p = point(far*sin(az)*cos(tilt), far*sin(tilt), far*cos(az)*cos(tilt));
+    vector fwd = normalize(-vector(p)), side = normalize(cross(fwd, vector(0, 1, 0))), lift = cross(side, fwd);
+    vector rx = side*cos(roll) + lift*sin(roll), ry = lift*cos(roll) - side*sin(roll);
+    vector way = normalize(fwd + rx*(UV[0] - .5)*2*.46*16/9 + ry*(UV[1] - .5)*2*.46);
+    vector hv = cross(vector(p), way); float h2 = dot(hv, hv);
+    color light = 0; float clear = 1; int fell = 0;
+    for (int i = 0; i < 420; i++) {
+        float r = length(vector(p));
+        if (r < 1.02) { fell = 1; break; }
+        if (r > 34 && dot(vector(p), way) > 0) break;
+        float thick = .045*r + .02, ds = clamp(.085*(r - .75), .03, 1.6);
+        int slab = r < 14.5 && fabs(p[1]) < thick*2.4 + fabs(way[1])*ds;
+        if (slab) ds = min(ds, max(thick*.55, .05));
+        if (i == 0) ds *= .35 + .65*seed;
+        vector a0 = vector(p)*(-1.5*h2/(r*r*r*r*r));
+        p += way*ds + a0*(.5*ds*ds);
+        float r1 = length(vector(p));
+        way += (a0 + vector(p)*(-1.5*h2/(r1*r1*r1*r1*r1)))*(.5*ds);
+        float rd = hypot(p[0], p[2]);
+        if (!slab || rd < 2.4 || rd > 14) continue;
+        float fall = exp(-2*(p[1]/thick)*(p[1]/thick));
+        if (fall < .004) continue;
+        float edge = smoothstep(2.5, 3.3, rd)*(1 - smoothstep(7, 13.6, rd));
+        float ang = atan2(p[2], p[0]) - 3.6*pow(3/rd, 1.5)*now;
+        float n = fbm4(point(rd*2.6, cos(ang)*2.7 + 31, sin(ang)*2.7 + p[1]*2));
+        float fine = fbm4(point(rd*9 + 50, cos(ang)*6, sin(ang)*6));
+        float dens = edge*fall*pow(clamp((.7*n + .3*fine - .33)*2.7, 0, 1.6), 2.3);
+        float beta = sqrt(.5/max(rd - 1, 1));
+        vector drift = vector(-p[2], 0, p[0])/rd;
+        float g = sqrt(max(1 - beta*beta, .05))/(1 + beta*dot(drift, normalize(way)))*sqrt(max(1 - 1/rd, .05));
+        float heat = pow(3.2/rd, .75)*g*1.55;
+        light += clear*color(1, exp(-.55/heat), exp(-1.22/heat))*pow(heat, 3.2)*dens*ds*3.1;
+        clear *= exp(-dens*ds*2.4);
+        if (clear < .01) break;
+    }
+    if (!fell && clear > .01) light += clear*stars(normalize(way));
+    Out = color(aces(light[0]), aces(light[1]), aces(light[2]));
+}
