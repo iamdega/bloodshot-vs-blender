@@ -73,7 +73,7 @@ Made with commit `a2abdbf479cffd4a6163338211357da1a411628d` (0.1.0). Bloodshot c
 versions may need edits. On Windows:
 
 1. Clone Bloodshot next to this folder and check out that commit.
-2. Follow its [Windows set-up](https://github.com/anomalyco/bloodshot/blob/main/docs/setup.md) and run
+2. Follow its [Windows set-up](https://github.com/anomalyco/bloodshot/blob/a2abdbf479cffd4a6163338211357da1a411628d/docs/setup.md) and run
    `scripts\windows-setup.ps1`.
 3. Put `glslc` on your `PATH` (from the Vulkan SDK or shaderc). The black hole needs it.
 4. Run `scripts\bloodshot.ps1 s5_jewel`. Set `BLOODSHOT_DIR` if the clone is somewhere else.
